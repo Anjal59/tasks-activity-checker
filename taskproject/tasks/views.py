@@ -1,13 +1,67 @@
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib.auth import authenticate, login
+from django.contrib.auth.decorators import login_required
+
 from rest_framework import generics, permissions
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
+
 from .models import Task
 from .serializers import TaskSerializer
-from rest_framework_simplejwt.tokens import RefreshToken
+from .forms import TaskForm
 
-# JWT Authentication is handled by DRF SimpleJWT views (default)
 
-# GET all tasks assigned to logged-in user
+# -------------------- HTML BASED CUSTOM VIEWS --------------------
+
+def user_login(request):
+    if request.method == 'POST':
+        username = request.POST.get('username')
+        password = request.POST.get('password')
+
+        user = authenticate(request, username=username, password=password)
+
+        if user:
+            login(request, user)
+            return redirect('task_list')
+        else:
+            return render(request, 'login.html', {'error': 'Invalid username or password'})
+
+    return render(request, 'login.html')
+
+
+@login_required
+def task_list(request):
+    tasks = Task.objects.all()
+    return render(request, 'task_list.html', {'tasks': tasks})
+
+
+@login_required
+def task_create(request):
+    form = TaskForm(request.POST or None)
+
+    if form.is_valid():
+        form.save()
+        return redirect('task_list')
+
+    return render(request, 'task_create.html', {'form': form})
+
+
+@login_required
+def task_complete(request, id):
+    task = get_object_or_404(Task, id=id)
+
+    if request.method == 'POST':
+        task.worked_hours = request.POST.get('worked_hours')
+        task.completion_report = request.POST.get('report')
+        task.status = 'Completed'
+        task.save()
+        return redirect('task_list')
+
+    return render(request, 'task_complete.html', {'task': task})
+
+
+# -------------------- API BASED CUSTOM VIEWS --------------------
+
 class TaskListView(generics.ListAPIView):
     serializer_class = TaskSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -15,7 +69,7 @@ class TaskListView(generics.ListAPIView):
     def get_queryset(self):
         return Task.objects.filter(assigned_to=self.request.user)
 
-# PUT task status and report
+
 @api_view(['PUT'])
 @permission_classes([permissions.IsAuthenticated])
 def update_task(request, pk):
@@ -24,21 +78,22 @@ def update_task(request, pk):
     except Task.DoesNotExist:
         return Response({'error': 'Task not found'}, status=404)
     
-    status = request.data.get('status')
+    status_value = request.data.get('status')
     report = request.data.get('completion_report')
     hours = request.data.get('worked_hours')
 
-    if status == 'Completed':
+    if status_value == 'Completed':
         if not report or not hours:
             return Response({'error': 'Completion report and worked hours are required'}, status=400)
         task.completion_report = report
         task.worked_hours = hours
 
-    task.status = status
+    task.status = status_value
     task.save()
+
     return Response({'message': 'Task updated successfully'})
 
-# GET task report (Admin/SuperAdmin only)
+
 @api_view(['GET'])
 @permission_classes([permissions.IsAdminUser])
 def task_report(request, pk):
@@ -53,5 +108,5 @@ def task_report(request, pk):
         'completion_report': task.completion_report,
         'worked_hours': task.worked_hours,
     }
-    return Response(data)
 
+    return Response(data)
